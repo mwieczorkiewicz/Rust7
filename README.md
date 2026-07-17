@@ -52,5 +52,6 @@ Requires the [CodeLLDB](https://github.com/vadimcn/codelldb) Zed extension.
 
 ## License
 Copyright © 2025 Davide Nardella
+Copyright © 2026 Mikołaj Wieczorkiewicz
 
 Distribuited under <a href="LICENSE" target="_blank">MIT License</a>.
