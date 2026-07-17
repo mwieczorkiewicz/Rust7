@@ -1,7 +1,9 @@
 // Private helpers are accessible to submodules via super::super (the client module).
-use super::super::{
-    build_szl_first_request, build_szl_next_request, parse_bcd_timestamp, SZL_REQ_LEN,
-};
+use super::super::{build_szl_first_request, build_szl_next_request, parse_bcd_timestamp};
+
+// SZL request telegrams are always 33 bytes (17-byte TPKT+COTP+S7 header + 8-byte
+// parameter block + 8-byte data block for FIRST, or 12+4 for NEXT).
+const SZL_REQ_LEN: usize = 33;
 use crate::{
     CpuFamily, CpuInfo, CycleTimeInfo, S7Client, S7DateTime, S7Error, Szl, SzlHeader,
     WorkMemoryRecord,
@@ -27,23 +29,21 @@ fn read_cycle_time_not_connected() {
 // ── read_cycle_time CPU-family dispatch (exercised without a network connection) ──
 
 #[test]
-fn read_cycle_time_s7300_profile_returns_unsupported_cpu_family() {
+fn read_cycle_time_s7300_profile_attempts_tis_path() {
+    // S7300/S7400 now dispatch to the experimental TIS TIMEMEAS path (crate::tis) instead
+    // of failing outright. Without a real connection this still fails, but with
+    // NotConnected (from read_cycle_time_tis's own connected-check) rather than
+    // UnsupportedCpuFamily — the family is no longer rejected up front.
     let mut c = S7Client::new();
     c.connect_profile = Some(CpuFamily::S7300);
-    assert!(matches!(
-        c.read_cycle_time(),
-        Err(S7Error::UnsupportedCpuFamily { .. })
-    ));
+    assert!(matches!(c.read_cycle_time(), Err(S7Error::NotConnected)));
 }
 
 #[test]
-fn read_cycle_time_s7400_profile_returns_unsupported_cpu_family() {
+fn read_cycle_time_s7400_profile_attempts_tis_path() {
     let mut c = S7Client::new();
     c.connect_profile = Some(CpuFamily::S7400);
-    assert!(matches!(
-        c.read_cycle_time(),
-        Err(S7Error::UnsupportedCpuFamily { .. })
-    ));
+    assert!(matches!(c.read_cycle_time(), Err(S7Error::NotConnected)));
 }
 
 #[test]

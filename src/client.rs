@@ -53,7 +53,7 @@ const EOT: u8 = 0x80; // ISO End of Trasmission
 const RW_RES_OFFSET: usize = 14;
 
 /// Operation successful
-const RES_SUCCESS: u8 = 0xFF;
+pub(crate) const RES_SUCCESS: u8 = 0xFF;
 /// Invalid address: read/write beyond the area limits, or the DB uses optimized access.
 const RES_INVALID_ADDRESS: u8 = 0x05;
 /// Resource not found
@@ -74,18 +74,27 @@ pub const S7_SZL_CYCLE_TIME: u16 = 0x0194;
 /// Current CPU operating mode (RUN / STOP / STARTUP).
 pub const S7_SZL_CPU_STATUS: u16 = 0x0424;
 
-// SZL protocol internals
-const SZL_REQ_LEN: usize = 33; // SZL request telegram size (bytes)
-                               // Offsets within the S7 userdata **response** body (after the 7-byte TPKT/COTP header).
-                               // S7 userdata response header: 12 bytes (10-byte base + 2 error-class/code bytes).
-                               // Parameter block: 10 bytes starting at response[12].
-                               // Data block: starts at response[22].
-                               // Verified against moka7 / Snap7 (PDU[N] = response[N-7]).
-const SZL_SEQ_DONE_OFFSET: usize = 19; // last param byte: 0x00 = final/only fragment
-const SZL_DATA_RET_OFFSET: usize = 22; // data-block return code (0xFF = ok)
-const SZL_DATA_LEN_OFFSET: usize = 24; // data-block payload length (2 bytes, big-endian)
-const SZL_PAYLOAD_OFFSET: usize = 26; // start of SZL payload within the data block
-const SZL_MAX_ITER: usize = 100; // safety cap on the fragment-accumulation loop
+// Userdata (ROSCTR 0x07) envelope — shared by every function group (SZL "CPU functions",
+// TIS "Programmer commands", …). Only the trailing data block (request) / payload
+// (response) content differs per function group. See docs/protocol/tis-timemeas.md for
+// field-level citations against the Wireshark dissector and the Apache PLC4X `s7.mspec`.
+const USERDATA_HEADER_LEN: usize = TPKT_ISO_LEN + 10; // TPKT+COTP (7) + S7 userdata header (10)
+pub(crate) const USERDATA_METHOD_SHORT: u8 = 0x11; // first/single-shot request — no EXT continuation fields
+pub(crate) const USERDATA_METHOD_EXT: u8 = 0x12; // continuation request — adds 4 EXT bytes (dataUnitRef, lastDataUnit, errorCode)
+
+// Offsets within the S7 userdata **response** body (after the 7-byte TPKT/COTP header).
+// S7 userdata response header: 12 bytes (10-byte base + 2 error-class/code bytes).
+// Parameter block: 10 bytes starting at response[12].
+// Data block: starts at response[22].
+// Verified against moka7 / Snap7 for SZL (PDU[N] = response[N-7]); the same offsets apply
+// to every function group since `s7comm_decode_ud_data` in the Wireshark dissector parses
+// this return-code/transport-size/data-length preamble identically regardless of funcgroup
+// — see docs/protocol/tis-timemeas.md.
+const USERDATA_SEQ_DONE_OFFSET: usize = 19; // last param byte: 0x00 = final/only fragment
+const USERDATA_DATA_RET_OFFSET: usize = 22; // data-block return code (0xFF = ok)
+const USERDATA_DATA_LEN_OFFSET: usize = 24; // data-block payload length (2 bytes, big-endian)
+const USERDATA_PAYLOAD_OFFSET: usize = 26; // start of the function-group-specific payload
+const USERDATA_MAX_ITER: usize = 100; // safety cap on the fragment-accumulation loop
 
 // Macros
 macro_rules! hi_part {
@@ -165,7 +174,11 @@ pub enum S7Error {
     /// SZL read returned a non-success data return code from the PLC.
     SzlReadFailed,
     /// The requested feature is not available on the connected CPU family via the
-    /// attempted mechanism (e.g. cycle-time SZL reads on S7-300/400).
+    /// attempted mechanism. Not currently returned by any method — `read_cycle_time()`'s
+    /// S7-300/400 branch now attempts the experimental TIS TIMEMEAS path (see
+    /// `docs/protocol/tis-timemeas.md`) instead of rejecting up front. Reserved for a
+    /// future capability check (e.g. SZL `0x0131`/`0x0008`) that can confirm a feature is
+    /// genuinely absent rather than merely untried.
     UnsupportedCpuFamily {
         /// Human-readable name of the detected CPU family (e.g. `"S7-300/400"`).
         family: &'static str,
@@ -427,75 +440,139 @@ fn check_iso_packet(
     Ok(telegram_length - TPKT_ISO_LEN)
 }
 
-// Builds the 33-byte ROSCTR-0x07 Userdata "first" SZL read request telegram.
-fn build_szl_first_request(szl_id: u16, szl_index: u16) -> [u8; SZL_REQ_LEN] {
-    let mut req: [u8; SZL_REQ_LEN] = [
+// Reads and validates one ROSCTR-0x07 Userdata response fragment: TPKT/COTP header,
+// data-block return code, and the function-group-specific payload bytes (everything after
+// the shared return-code/transport-size/data-length preamble). This envelope shape is
+// identical for every userdata function group — see the USERDATA_* offset constants above
+// and docs/protocol/tis-timemeas.md. Callers must separately validate that the returned
+// payload is long enough for their own function-group-specific header.
+//
+// Returns `(payload, continuation_byte)`. `continuation_byte == 0x00` means this was the
+// last/only fragment; a non-zero value must be echoed back as `seq_num` in the next request.
+pub(crate) fn read_userdata_response(
+    stream: &mut TcpStream,
+    pdu_length: u16,
+) -> Result<(Vec<u8>, u8), S7Error> {
+    let mut iso_packet = [0u8; TPKT_ISO_LEN];
+    stream.read_exact(&mut iso_packet)?;
+
+    let s7_comm_size = check_iso_packet(pdu_length, &mut iso_packet)?;
+
+    if s7_comm_size < USERDATA_PAYLOAD_OFFSET {
+        return Err(S7Error::IsoInvalidTelegram);
+    }
+
+    let mut response = [0u8; PDU_LEN_REQ as usize];
+    let size_resp = stream.read(&mut response)?;
+    if size_resp < s7_comm_size {
+        return Err(S7Error::IsoInvalidTelegram);
+    }
+
+    if response[USERDATA_DATA_RET_OFFSET] != RES_SUCCESS {
+        return Err(S7Error::SzlReadFailed);
+    }
+
+    let payload_len = make_u16!(
+        response[USERDATA_DATA_LEN_OFFSET],
+        response[USERDATA_DATA_LEN_OFFSET + 1]
+    ) as usize;
+    let payload_end = (USERDATA_PAYLOAD_OFFSET + payload_len).min(size_resp);
+    let payload = if USERDATA_PAYLOAD_OFFSET < payload_end {
+        response[USERDATA_PAYLOAD_OFFSET..payload_end].to_vec()
+    } else {
+        Vec::new()
+    };
+
+    Ok((payload, response[USERDATA_SEQ_DONE_OFFSET]))
+}
+
+// Builds a ROSCTR-0x07 Userdata request telegram: TPKT+COTP+S7 header, the userdata
+// parameter-item preamble (function/itemcount/item-type/item-length/method/type|group/
+// subfunc/seq-num, plus the 4 EXT continuation bytes when `method == USERDATA_METHOD_EXT`),
+// followed by the caller-supplied data block. This envelope is identical for every
+// function group (SZL "CPU functions" = 0x44, TIS "Programmer commands" = 0x41, …); only
+// the data block's contents are function-group-specific. See
+// docs/protocol/tis-timemeas.md for field-level citations against the Wireshark dissector
+// and the Apache PLC4X `s7.mspec`.
+pub(crate) fn build_userdata_request(
+    pdu_ref: u16,
+    method: u8,
+    type_group: u8,
+    subfunc: u8,
+    seq_num: u8,
+    data_block: &[u8],
+) -> Vec<u8> {
+    let ext = method == USERDATA_METHOD_EXT;
+    let param_len: u16 = if ext { 12 } else { 8 };
+    let data_len: u16 = data_block.len() as u16;
+    let total_len: u16 = (USERDATA_HEADER_LEN + param_len as usize + data_block.len()) as u16;
+
+    let mut req = Vec::with_capacity(total_len as usize);
+    req.extend_from_slice(&[
         ISO_ID,
-        0x00, // TPKT: version, reserved              0
-        0x00,
-        0x21, // TPKT: total length = 33              2
+        0x00, // TPKT: version, reserved
+        hi_part!(total_len),
+        lo_part!(total_len), // TPKT: total length
         0x02,
         0xF0,
-        EOT, // COTP: len, PDU type, EOT             4
+        EOT, // COTP: len, PDU type, EOT
         S7_ID,
-        0x07, // S7: protocol ID, ROSCTR = Userdata   7
+        0x07, // S7: protocol ID, ROSCTR = Userdata
         0x00,
-        0x00, // redundancy id                        9
-        0x11,
-        0x00, // PDU reference                        11
-        0x00,
-        0x08, // parameter length = 8                 13
-        0x00,
-        0x08, // data length = 8                      15
-        // --- Parameter block (8 bytes at 17–24) ---
-        0x00,
-        0x01,
-        0x12, // param header                         17
-        0x04, // sub-length = 4                       20
-        0x11, // method = request                     21
-        0x44, // type=4(req) | group=4(CPU)           22
-        0x01, // subfunction = ReadSZL                23
-        0x00, // sequence number = 0 (first)          24
-        // --- Data block (8 bytes at 25–32) ---
-        RES_SUCCESS, // data return code                     25
-        0x09,        // transport size = OCTET_STRING        26
-        0x00,
-        0x04, // data payload length = 4              27
-        0x00,
-        0x00, // SZL-ID (filled below)                29
-        0x00,
-        0x00, // SZL-INDEX (filled below)             31
-    ];
-    req[29] = hi_part!(szl_id);
-    req[30] = lo_part!(szl_id);
-    req[31] = hi_part!(szl_index);
-    req[32] = lo_part!(szl_index);
+        0x00, // redundancy id
+        hi_part!(pdu_ref),
+        lo_part!(pdu_ref), // PDU reference
+        hi_part!(param_len),
+        lo_part!(param_len), // parameter length
+        hi_part!(data_len),
+        lo_part!(data_len), // data length
+        // --- Parameter block ---
+        0x00, // function
+        0x01, // item count
+        0x12, // item type = S7ParameterUserDataItemCPUFunctions
+        if ext { 0x08 } else { 0x04 }, // item length (sub-length)
+        method,
+        type_group,
+        subfunc,
+        seq_num,
+    ]);
+    if ext {
+        req.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]); // dataUnitRef, lastDataUnit, errorCode(2)
+    }
+    req.extend_from_slice(data_block);
     req
+}
+
+// Builds the 33-byte ROSCTR-0x07 Userdata "first" SZL read request telegram.
+fn build_szl_first_request(szl_id: u16, szl_index: u16) -> Vec<u8> {
+    let mut data_block = [
+        RES_SUCCESS, // data return code
+        0x09,        // transport size = OCTET_STRING
+        0x00,
+        0x04, // data payload length = 4
+        0x00,
+        0x00, // SZL-ID (filled below)
+        0x00,
+        0x00, // SZL-INDEX (filled below)
+    ];
+    data_block[4] = hi_part!(szl_id);
+    data_block[5] = lo_part!(szl_id);
+    data_block[6] = hi_part!(szl_index);
+    data_block[7] = lo_part!(szl_index);
+    build_userdata_request(0x0011, USERDATA_METHOD_SHORT, 0x44, 0x01, 0x00, &data_block)
 }
 
 // Builds the 33-byte ROSCTR-0x07 Userdata "next" SZL read request telegram.
 // `seq_num` must echo the sequence number the PLC returned in the previous response.
-fn build_szl_next_request(seq_num: u8) -> [u8; SZL_REQ_LEN] {
-    [
-        ISO_ID, 0x00, // TPKT: version, reserved              0
-        0x00, 0x21, // TPKT: total length = 33              2
-        0x02, 0xF0, EOT, // COTP                                 4
-        S7_ID, 0x07, // S7: protocol ID, ROSCTR = Userdata   7
-        0x00, 0x00, // redundancy id                        9
-        0x12, 0x00, // PDU reference                        11
-        0x00, 0x0C, // parameter length = 12                13
-        0x00, 0x04, // data length = 4                      15
-        // --- Parameter block (12 bytes at 17–28) ---
-        0x00, 0x01, 0x12,    // param header                         17
-        0x08,    // sub-length = 8                       20
-        0x12,    // method = continuation                21
-        0x44,    // type/group                           22
-        0x01,    // subfunction = ReadSZL                23
-        seq_num, // PLC sequence number (echo)           24
-        0x00, 0x00, 0x00, 0x00, // padding                              25
-        // --- Data block (4 bytes at 29–32) ---
-        0x0A, 0x00, 0x00, 0x00, //                                      29
-    ]
+fn build_szl_next_request(seq_num: u8) -> Vec<u8> {
+    build_userdata_request(
+        0x0012,
+        USERDATA_METHOD_EXT,
+        0x44,
+        0x01,
+        seq_num,
+        &[0x0A, 0x00, 0x00, 0x00],
+    )
 }
 
 // Decodes an 8-byte Siemens DATE_AND_TIME (DT) BCD timestamp.
@@ -1432,7 +1509,7 @@ impl S7Client {
         let mut is_first = true;
         let mut seq_num: u8 = 0;
 
-        for _ in 0..SZL_MAX_ITER {
+        for _ in 0..USERDATA_MAX_ITER {
             self.chunks += 1;
 
             let request = if is_first {
@@ -1443,31 +1520,7 @@ impl S7Client {
 
             stream.write_all(&request)?;
 
-            let mut iso_packet = [0u8; TPKT_ISO_LEN];
-            stream.read_exact(&mut iso_packet)?;
-
-            let s7_comm_size = check_iso_packet(self.pdu_length, &mut iso_packet)?;
-
-            // We need at least enough bytes to reach the SZL payload header (FIRST: 34 bytes)
-            if s7_comm_size < SZL_PAYLOAD_OFFSET + 8 {
-                return Err(S7Error::IsoInvalidTelegram);
-            }
-
-            let mut response = [0u8; PDU_LEN_REQ as usize];
-            let size_resp = stream.read(&mut response)?;
-            if size_resp < s7_comm_size {
-                return Err(S7Error::IsoInvalidTelegram);
-            }
-
-            if response[SZL_DATA_RET_OFFSET] != RES_SUCCESS {
-                return Err(S7Error::SzlReadFailed);
-            }
-
-            let payload_len = make_u16!(
-                response[SZL_DATA_LEN_OFFSET],
-                response[SZL_DATA_LEN_OFFSET + 1]
-            ) as usize;
-            let payload_end = (SZL_PAYLOAD_OFFSET + payload_len).min(size_resp);
+            let (payload, done_byte) = read_userdata_response(stream, self.pdu_length)?;
 
             if is_first {
                 // FIRST response SZL payload layout:
@@ -1476,34 +1529,23 @@ impl S7Client {
                 //   [4..6]  LENTHDR (bytes per record)
                 //   [6..8]  N_DR (total record count across all fragments)
                 //   [8..]   records
-                if payload_end < SZL_PAYLOAD_OFFSET + 8 {
+                if payload.len() < 8 {
                     return Err(S7Error::IsoInvalidTelegram);
                 }
-                length_dr = make_u16!(
-                    response[SZL_PAYLOAD_OFFSET + 4],
-                    response[SZL_PAYLOAD_OFFSET + 5]
-                );
-                n_dr = make_u16!(
-                    response[SZL_PAYLOAD_OFFSET + 6],
-                    response[SZL_PAYLOAD_OFFSET + 7]
-                );
-                let rec_start = SZL_PAYLOAD_OFFSET + 8;
-                if rec_start < payload_end {
-                    records.extend_from_slice(&response[rec_start..payload_end]);
-                }
+                length_dr = make_u16!(payload[4], payload[5]);
+                n_dr = make_u16!(payload[6], payload[7]);
+                records.extend_from_slice(&payload[8..]);
             } else {
                 // NEXT response SZL payload layout:
                 //   [0..2]  LENTHDR (repeat)
                 //   [2..4]  N_DR of this fragment
                 //   [4..]   records
-                let rec_start = SZL_PAYLOAD_OFFSET + 4;
-                if rec_start < payload_end {
-                    records.extend_from_slice(&response[rec_start..payload_end]);
+                if payload.len() > 4 {
+                    records.extend_from_slice(&payload[4..]);
                 }
             }
 
-            // Byte at SZL_SEQ_DONE_OFFSET: 0x00 = last/only fragment; non-zero = more to come.
-            let done_byte = response[SZL_SEQ_DONE_OFFSET];
+            // done_byte == 0x00: last/only fragment; non-zero: more to come.
             if done_byte == 0x00 {
                 break;
             }
@@ -1678,29 +1720,36 @@ impl S7Client {
     /// maximum, and most-recent cycle times in milliseconds.
     ///
     /// On S7-1200/1500 this reads SZL `0x0194` directly. **S7-300/400 expose no SZL**
-    /// containing OB1 cycle-time statistics — see `S7Error::UnsupportedCpuFamily` below.
+    /// containing OB1 cycle-time statistics; instead this attempts the TIS `TIMEMEAS`
+    /// userdata subfunction.
+    ///
+    /// ### ⚠ Experimental on S7-300/400
+    /// The TIS path is **unverified against real hardware** — see
+    /// `docs/protocol/tis-timemeas.md`. No known open-source S7 client implements
+    /// `TIMEMEAS`, and the Wireshark dissector itself has "never seen" one on the wire, so
+    /// the request parameters and response layout used here are documented best-effort
+    /// guesses. A PLC-level rejection surfaces as a typed error (never a fabricated
+    /// result), but a response the PLC *accepts* may still be decoded into a
+    /// `CycleTimeInfo` that does not actually represent cycle-time statistics. Treat any
+    /// S7-300/400 result as provisional until confirmed against a physical CPU; a PLC-side
+    /// DB-publish remains the recommended production approach for these families.
     ///
     /// ### Notes
     /// The PLC must be in RUN mode for cycle time data to be meaningful. In STOP mode
     /// all time fields may be zero.
     ///
     /// ### Errors
-    /// Same as [`read_szl`](S7Client::read_szl).
-    /// Returns `S7Error::IsoInvalidTelegram` if the SZL payload is shorter than 18 bytes.
-    /// Returns `S7Error::UnsupportedCpuFamily` on S7-300/400: SZL `0x0194` is S7-1200/1500
-    /// only. Use a PLC-side DB-publish for cycle-time monitoring on S7-300/400 until a
-    /// TIS TIMEMEAS-based path is available.
+    /// On S7-1200/1500: same as [`read_szl`](S7Client::read_szl); returns
+    /// `S7Error::IsoInvalidTelegram` if the SZL payload is shorter than 18 bytes.
+    /// On S7-300/400: `S7Error::NotConnected` if not connected; `S7Error::SzlReadFailed` if
+    /// the PLC returns a non-success data return code for the TIS request;
+    /// `S7Error::IsoInvalidTelegram` if the response is malformed or shorter than the
+    /// expected minimum length; other low-level errors (`S7Error::Io`, `S7Error::Iso*`) as
+    /// for any network operation.
     ///
     pub fn read_cycle_time(&mut self) -> Result<CycleTimeInfo, S7Error> {
         match self.resolve_cpu_family() {
-            CpuFamily::S7300 | CpuFamily::S7400 => {
-                return Err(S7Error::UnsupportedCpuFamily {
-                    family: "S7-300/400",
-                    feature: "read_cycle_time(): SZL 0x0194 is S7-1200/1500 only; \
-                              S7-300/400 needs the TIS TIMEMEAS mechanism (not yet \
-                              implemented) or a PLC-side DB-publish",
-                });
-            }
+            CpuFamily::S7300 | CpuFamily::S7400 => return self.read_cycle_time_tis(),
             CpuFamily::S71200_1500 | CpuFamily::Other => {}
         }
 
@@ -1715,6 +1764,24 @@ impl S7Client {
             max_ms:     u32::from_be_bytes([d[10], d[11], d[12], d[13]]) as f64 / 10.0,
             current_ms: u32::from_be_bytes([d[14], d[15], d[16], d[17]]) as f64 / 10.0,
         })
+    }
+
+    // S7-300/400 branch of read_cycle_time(): experimental TIS TIMEMEAS path. See
+    // crate::tis and docs/protocol/tis-timemeas.md.
+    fn read_cycle_time_tis(&mut self) -> Result<CycleTimeInfo, S7Error> {
+        self.last_time = 0.0;
+        self.chunks = 0;
+
+        if !self.connected {
+            return Err(S7Error::NotConnected);
+        }
+
+        let start_time = Instant::now();
+        self.chunks = 1;
+        let stream = self.stream.as_mut().unwrap();
+        let result = crate::tis::read_cycle_time(stream, self.pdu_length);
+        self.last_time = start_time.elapsed().as_secs_f64() * 1000.0;
+        result
     }
 }
 
