@@ -79,19 +79,25 @@ fn bit_address_doc_example() {
 
 #[test]
 fn bit_address_byte_zero_bit_zero() {
-    let start: u16 = 0u16 * 8 + 0u16;
+    let byte_num: u16 = 0;
+    let bit_idx: u16 = 0;
+    let start = byte_num * 8 + bit_idx;
     assert_eq!(start, 0);
 }
 
 #[test]
 fn bit_address_byte_zero_bit_seven() {
-    let start: u16 = 0u16 * 8 + 7u16;
+    let byte_num: u16 = 0;
+    let bit_idx: u16 = 7;
+    let start = byte_num * 8 + bit_idx;
     assert_eq!(start, 7);
 }
 
 #[test]
 fn bit_address_byte_one_bit_zero() {
-    let start: u16 = 1u16 * 8 + 0u16;
+    let byte_num: u16 = 1;
+    let bit_idx: u16 = 0;
+    let start = byte_num * 8 + bit_idx;
     assert_eq!(start, 8);
 }
 
