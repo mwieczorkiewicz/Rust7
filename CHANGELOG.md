@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### Added
+- `impl std::error::Error for S7Error`, with `source()` returning the wrapped `io::Error` for
+  the `Io` variant — allows `S7Error` to integrate with the standard error-handling ecosystem
+  (e.g. `Box<dyn Error>`, `anyhow`, `?` across error chains)
 - `read_work_memory()` — reads work memory area sizes from SZL `0x0013` (`WorkMemoryRecord`)
 - `read_cycle_time()` — reads OB1 scan cycle time statistics from SZL `0x0194` (`CycleTimeInfo`)
 - `S7_SZL_WORK_MEMORY` (`0x0013`) and `S7_SZL_CYCLE_TIME` (`0x0194`) constants
