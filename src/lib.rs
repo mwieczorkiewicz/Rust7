@@ -13,10 +13,10 @@ pub use client::{
     S7Client,
     S7DateTime,
     S7Error,
-    WorkMemoryRecord,
     // SZL types
     Szl,
     SzlHeader,
+    WorkMemoryRecord,
     CT_OP,
     CT_PG,
     CT_S7,

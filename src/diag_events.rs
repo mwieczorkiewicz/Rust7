@@ -501,7 +501,10 @@ static EVENT_0X8_0X9_NAMES: &[(u16, &str)] = &[
     (0x8007, "Incorrect parameters in module"),
     (0x8030, "User submodule incorrect/not found"),
     (0x8031, "Communication problem"),
-    (0x8032, "Operating mode: RUN/STOP (STOP: entering state, RUN: leaving state)"),
+    (
+        0x8032,
+        "Operating mode: RUN/STOP (STOP: entering state, RUN: leaving state)",
+    ),
     (0x8033, "Time monitoring responded (watchdog)"),
     (0x8034, "Internal module power failure"),
     (0x8035, "BATTF: battery exhausted"),
@@ -544,7 +547,10 @@ static EVENT_0X8_0X9_NAMES: &[(u16, &str)] = &[
     (0x80B0, "Counter module, signal A faulty"),
     (0x80B1, "Counter module, signal B faulty"),
     (0x80B2, "Counter module, signal N faulty"),
-    (0x80B3, "Counter module, incorrect value passed between the channels"),
+    (
+        0x80B3,
+        "Counter module, incorrect value passed between the channels",
+    ),
     (0x80B4, "Counter module, 5.2 V sensor supply faulty"),
     (0x80B5, "Counter module, 24 V sensor supply faulty"),
     (0x9001, "Automatic/Manual mode (coming=man,going=auto)"),
@@ -684,6 +690,9 @@ mod tests {
         let sorted = |t: &[(u16, &str)]| t.windows(2).all(|w| w[0].0 < w[1].0);
         assert!(sorted(EVENT_CLASS_NAMES), "EVENT_CLASS_NAMES not sorted");
         assert!(sorted(EVENT_FIX_NAMES), "EVENT_FIX_NAMES not sorted");
-        assert!(sorted(EVENT_0X8_0X9_NAMES), "EVENT_0X8_0X9_NAMES not sorted");
+        assert!(
+            sorted(EVENT_0X8_0X9_NAMES),
+            "EVENT_0X8_0X9_NAMES not sorted"
+        );
     }
 }

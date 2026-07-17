@@ -536,9 +536,9 @@ pub(crate) fn build_userdata_request(
         hi_part!(data_len),
         lo_part!(data_len), // data length
         // --- Parameter block ---
-        0x00, // function
-        0x01, // item count
-        0x12, // item type = S7ParameterUserDataItemCPUFunctions
+        0x00,                          // function
+        0x01,                          // item count
+        0x12,                          // item type = S7ParameterUserDataItemCPUFunctions
         if ext { 0x08 } else { 0x04 }, // item length (sub-length)
         method,
         type_group,
@@ -1685,10 +1685,10 @@ impl S7Client {
             let rec = &szl.data[off..off + rec_len];
             if rec.len() >= 12 {
                 records.push(WorkMemoryRecord {
-                    index:       make_u16!(rec[0], rec[1]),
-                    area_type:   make_u16!(rec[2], rec[3]),
+                    index: make_u16!(rec[0], rec[1]),
+                    area_type: make_u16!(rec[2], rec[3]),
                     total_bytes: u32::from_be_bytes([rec[4], rec[5], rec[6], rec[7]]),
-                    used_bytes:  u32::from_be_bytes([rec[8], rec[9], rec[10], rec[11]]),
+                    used_bytes: u32::from_be_bytes([rec[8], rec[9], rec[10], rec[11]]),
                 });
             }
             off += rec_len;
@@ -1768,9 +1768,9 @@ impl S7Client {
         }
         let d = &szl.data;
         Ok(CycleTimeInfo {
-            ob1_count:  u32::from_be_bytes([d[2], d[3], d[4], d[5]]),
-            min_ms:     u32::from_be_bytes([d[6],  d[7],  d[8],  d[9]])  as f64 / 10.0,
-            max_ms:     u32::from_be_bytes([d[10], d[11], d[12], d[13]]) as f64 / 10.0,
+            ob1_count: u32::from_be_bytes([d[2], d[3], d[4], d[5]]),
+            min_ms: u32::from_be_bytes([d[6], d[7], d[8], d[9]]) as f64 / 10.0,
+            max_ms: u32::from_be_bytes([d[10], d[11], d[12], d[13]]) as f64 / 10.0,
             current_ms: u32::from_be_bytes([d[14], d[15], d[16], d[17]]) as f64 / 10.0,
         })
     }

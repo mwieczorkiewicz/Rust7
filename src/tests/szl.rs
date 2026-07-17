@@ -14,10 +14,7 @@ use crate::{
 #[test]
 fn read_work_memory_not_connected() {
     let mut c = S7Client::new();
-    assert!(matches!(
-        c.read_work_memory(),
-        Err(S7Error::NotConnected)
-    ));
+    assert!(matches!(c.read_work_memory(), Err(S7Error::NotConnected)));
 }
 
 #[test]
@@ -437,10 +434,10 @@ fn decode_work_memory(szl: &Szl) -> Vec<WorkMemoryRecord> {
         let rec = &szl.data[off..off + rec_len];
         if rec.len() >= 12 {
             records.push(WorkMemoryRecord {
-                index:       ((rec[0] as u16) << 8) | rec[1] as u16,
-                area_type:   ((rec[2] as u16) << 8) | rec[3] as u16,
+                index: ((rec[0] as u16) << 8) | rec[1] as u16,
+                area_type: ((rec[2] as u16) << 8) | rec[3] as u16,
                 total_bytes: u32::from_be_bytes([rec[4], rec[5], rec[6], rec[7]]),
-                used_bytes:  u32::from_be_bytes([rec[8], rec[9], rec[10], rec[11]]),
+                used_bytes: u32::from_be_bytes([rec[8], rec[9], rec[10], rec[11]]),
             });
         }
         off += rec_len;
@@ -448,7 +445,13 @@ fn decode_work_memory(szl: &Szl) -> Vec<WorkMemoryRecord> {
     records
 }
 
-fn make_work_memory_record(index: u16, area_type: u16, total: u32, used: u32, rec_len: usize) -> Vec<u8> {
+fn make_work_memory_record(
+    index: u16,
+    area_type: u16,
+    total: u32,
+    used: u32,
+    rec_len: usize,
+) -> Vec<u8> {
     let mut rec = vec![0u8; rec_len];
     rec[0] = (index >> 8) as u8;
     rec[1] = (index & 0xFF) as u8;
@@ -464,7 +467,10 @@ fn work_memory_parse_single_record() {
     const RL: usize = 34;
     let data = make_work_memory_record(0x0001, 0x0003, 0x00080000, 0x00012345, RL);
     let szl = Szl {
-        header: SzlHeader { length_dr: RL as u16, n_dr: 1 },
+        header: SzlHeader {
+            length_dr: RL as u16,
+            n_dr: 1,
+        },
         data,
     };
     let records = decode_work_memory(&szl);
@@ -481,9 +487,12 @@ fn work_memory_parse_multiple_records() {
     let mut data = Vec::new();
     data.extend(make_work_memory_record(0x0001, 0x0001, 100_000, 40_000, RL));
     data.extend(make_work_memory_record(0x0002, 0x0002, 200_000, 80_000, RL));
-    data.extend(make_work_memory_record(0x0003, 0x0004,  50_000, 10_000, RL));
+    data.extend(make_work_memory_record(0x0003, 0x0004, 50_000, 10_000, RL));
     let szl = Szl {
-        header: SzlHeader { length_dr: RL as u16, n_dr: 3 },
+        header: SzlHeader {
+            length_dr: RL as u16,
+            n_dr: 3,
+        },
         data,
     };
     let records = decode_work_memory(&szl);
@@ -495,7 +504,10 @@ fn work_memory_parse_multiple_records() {
 #[test]
 fn work_memory_empty_data_returns_empty_vec() {
     let szl = Szl {
-        header: SzlHeader { length_dr: 34, n_dr: 0 },
+        header: SzlHeader {
+            length_dr: 34,
+            n_dr: 0,
+        },
         data: vec![],
     };
     assert!(decode_work_memory(&szl).is_empty());
@@ -505,7 +517,10 @@ fn work_memory_empty_data_returns_empty_vec() {
 fn work_memory_short_record_skipped() {
     // rec_len = 34, but only 11 bytes supplied — guard `rec.len() >= 12` skips it
     let szl = Szl {
-        header: SzlHeader { length_dr: 34, n_dr: 1 },
+        header: SzlHeader {
+            length_dr: 34,
+            n_dr: 1,
+        },
         data: vec![0u8; 11],
     };
     assert!(decode_work_memory(&szl).is_empty());
@@ -518,9 +533,9 @@ fn decode_cycle_time(data: &[u8]) -> Result<CycleTimeInfo, S7Error> {
         return Err(S7Error::IsoInvalidTelegram);
     }
     Ok(CycleTimeInfo {
-        ob1_count:  u32::from_be_bytes([data[2], data[3], data[4], data[5]]),
-        min_ms:     u32::from_be_bytes([data[6],  data[7],  data[8],  data[9]])  as f64 / 10.0,
-        max_ms:     u32::from_be_bytes([data[10], data[11], data[12], data[13]]) as f64 / 10.0,
+        ob1_count: u32::from_be_bytes([data[2], data[3], data[4], data[5]]),
+        min_ms: u32::from_be_bytes([data[6], data[7], data[8], data[9]]) as f64 / 10.0,
+        max_ms: u32::from_be_bytes([data[10], data[11], data[12], data[13]]) as f64 / 10.0,
         current_ms: u32::from_be_bytes([data[14], data[15], data[16], data[17]]) as f64 / 10.0,
     })
 }
@@ -529,11 +544,12 @@ fn decode_cycle_time(data: &[u8]) -> Result<CycleTimeInfo, S7Error> {
 fn cycle_time_parse_known_values() {
     // index=0x0001, count=42, min=500 (50.0ms), max=1200 (120.0ms), current=600 (60.0ms)
     let mut data = vec![0u8; 28];
-    data[0] = 0x00; data[1] = 0x01;             // index
-    data[2..6].copy_from_slice(&42u32.to_be_bytes());   // ob1_count
+    data[0] = 0x00;
+    data[1] = 0x01; // index
+    data[2..6].copy_from_slice(&42u32.to_be_bytes()); // ob1_count
     data[6..10].copy_from_slice(&500u32.to_be_bytes()); // min (0.1ms units)
     data[10..14].copy_from_slice(&1200u32.to_be_bytes()); // max
-    data[14..18].copy_from_slice(&600u32.to_be_bytes());  // current
+    data[14..18].copy_from_slice(&600u32.to_be_bytes()); // current
     let ct = decode_cycle_time(&data).expect("valid cycle time");
     assert_eq!(ct.ob1_count, 42);
     assert!((ct.min_ms - 50.0).abs() < f64::EPSILON);

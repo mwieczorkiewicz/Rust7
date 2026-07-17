@@ -185,12 +185,12 @@ fn build_synthetic_tis_response(pdu_ref: u16, tis_block: &[u8]) -> Vec<u8> {
         (param_len >> 8) as u8,
         (param_len & 0xFF) as u8, // parameter length
         (data_len >> 8) as u8,
-        (data_len & 0xFF) as u8, // data length
-        0x00,                    // function
-        0x01,                    // item count
-        0x12,                    // item type
-        0x08,                    // item length
-        0x12,                    // method
+        (data_len & 0xFF) as u8,                  // data length
+        0x00,                                     // function
+        0x01,                                     // item count
+        0x12,                                     // item type
+        0x08,                                     // item length
+        0x12,                                     // method
         (0x2 << 6) | (TIS_TYPE_GROUP_REQ & 0x3F), // type|group: RES|TIS = 0x81
         TIS_SUBFUNC_TIMEMEAS,
         0x00, // sequence number = 0

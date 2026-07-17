@@ -42,13 +42,20 @@ fn request_s7_userdata_header() {
     let plen = ((req[13] as u16) << 8) | req[14] as u16;
     assert_eq!(plen, 8, "parameter length (SHORT method)");
     let dlen = ((req[15] as u16) << 8) | req[16] as u16;
-    assert_eq!(dlen, 12, "data length (4-byte generic preamble + 8-byte TIS wrapper)");
+    assert_eq!(
+        dlen, 12,
+        "data length (4-byte generic preamble + 8-byte TIS wrapper)"
+    );
 }
 
 #[test]
 fn request_param_block_fields() {
     let req = build_timemeas_request();
-    assert_eq!(&req[17..20], &[0x00, 0x01, 0x12], "function/itemcount/itemtype");
+    assert_eq!(
+        &req[17..20],
+        &[0x00, 0x01, 0x12],
+        "function/itemcount/itemtype"
+    );
     assert_eq!(req[20], 0x04, "item length (SHORT sub-length)");
     assert_eq!(req[21], 0x11, "method = SHORT (single-shot)");
     assert_eq!(req[22], 0x41, "type|group = REQ(1)|TIS(1)");
@@ -64,9 +71,16 @@ fn request_generic_data_preamble() {
     // return-code/transport-size/length preamble before the funcgroup-specific content.
     // Confirmed against a real tshark dissection (see docs/protocol/tis-timemeas.md).
     let req = build_timemeas_request();
-    assert_eq!(req[25], 0xFF, "return code (request-side filler, mirrors SZL's builder)");
+    assert_eq!(
+        req[25], 0xFF,
+        "return code (request-side filler, mirrors SZL's builder)"
+    );
     assert_eq!(req[26], 0x09, "transport size = OCTET_STRING");
-    assert_eq!(&req[27..29], &[0x00, 0x08], "length of the TIS-specific portion that follows");
+    assert_eq!(
+        &req[27..29],
+        &[0x00, 0x08],
+        "length of the TIS-specific portion that follows"
+    );
 }
 
 #[test]
@@ -76,7 +90,11 @@ fn request_tis_data_wrapper() {
     // parametersize(2) + datasize(2) + 4-byte zeroed parameter block.
     assert_eq!(&req[29..31], &[0x00, 0x04], "parametersize = 4");
     assert_eq!(&req[31..33], &[0x00, 0x00], "datasize = 0");
-    assert_eq!(&req[33..37], &[0x00, 0x00, 0x00, 0x00], "zeroed TIS parameter registers");
+    assert_eq!(
+        &req[33..37],
+        &[0x00, 0x00, 0x00, 0x00],
+        "zeroed TIS parameter registers"
+    );
 }
 
 // ── Response payload decoding ───────────────────────────────────────────────────
@@ -118,7 +136,10 @@ fn parse_response_too_short_for_wrapper() {
     for len in 0..4 {
         let payload = vec![0u8; len];
         assert!(
-            matches!(parse_timemeas_response(&payload), Err(S7Error::IsoInvalidTelegram)),
+            matches!(
+                parse_timemeas_response(&payload),
+                Err(S7Error::IsoInvalidTelegram)
+            ),
             "payload of length {len} must be rejected before any indexing"
         );
     }

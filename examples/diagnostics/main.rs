@@ -83,7 +83,9 @@ fn print_separator() {
 }
 
 fn main() {
-    let ip = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1".to_string());
+    let ip = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "127.0.0.1".to_string());
 
     println!("rust7 — Diagnostic Buffer Example");
     print_separator();
@@ -121,7 +123,10 @@ fn main() {
 
     // ── 2. Raw SZL read — CPU identification (SZL 0x0011) ───────────────────
     print_separator();
-    println!("Reading raw SZL 0x{:04X} (CPU identification) ...", S7_SZL_CPU_ID);
+    println!(
+        "Reading raw SZL 0x{:04X} (CPU identification) ...",
+        S7_SZL_CPU_ID
+    );
     match client.read_szl(S7_SZL_CPU_ID, 0) {
         Ok(szl) => {
             println!("Success!");
@@ -161,8 +166,13 @@ fn main() {
                     let ts = match &entry.timestamp {
                         Some(dt) => format!(
                             "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-                            dt.year, dt.month, dt.day,
-                            dt.hour, dt.minute, dt.second, dt.millisecond
+                            dt.year,
+                            dt.month,
+                            dt.day,
+                            dt.hour,
+                            dt.minute,
+                            dt.second,
+                            dt.millisecond
                         ),
                         None => "(invalid timestamp)".to_string(),
                     };
