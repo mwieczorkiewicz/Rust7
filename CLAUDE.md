@@ -65,6 +65,8 @@ cargo clippy --fix  # auto-applies machine-applicable suggestions; commit the re
 Use `cargo check` (not `cargo build`) for fast incremental correctness checks during iteration.
 Run `cargo clippy --fix` after each feature commit; if it makes changes, create a follow-up `chore:` commit.
 
+**These are CI-enforced, not just suggested.** `.github/workflows/ci.yml` runs `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings` (root crate) plus the same fmt/clippy pair for `examples/docker/` and `examples/diagnostics/` on every push and PR. A PR with unformatted code or new clippy warnings fails CI — fix locally before pushing rather than relying on review to catch it. CI also runs `cargo test --lib`; `cargo test --doc` is deliberately excluded because one doctest makes a live network connection and fails without a reachable PLC (see the pre-existing doc-test count in the PR Checklist below) — Docker-dependent integration tests are excluded from CI for the same reason (no Docker-in-CI setup exists).
+
 ### Documentation
 
 ```bash
@@ -147,6 +149,7 @@ Do not introduce new doc-test failures.
 | `src/tis.rs` | 164 | **Experimental**, crate-internal. TIS `TIMEMEAS` userdata subfunction — S7-300/400 cycle-time reads. Unverified against real hardware; see `docs/protocol/tis-timemeas.md`. |
 | `src/diag_events.rs` | — | Diagnostic event ID lookup tables (557 entries) and `describe_event(u16) -> DiagEventInfo`. Derived from the Wireshark S7Comm dissector. |
 | `Cargo.toml` | 22 | Zero `[dependencies]`. `[lib]` points to `src/lib.rs`. `[dev-dependencies]` has testcontainers. |
+| `.github/workflows/ci.yml` | — | CI gate: `cargo fmt --check` + `cargo clippy -- -D warnings` for the root crate and both example crates, plus `cargo test --lib` for the root crate. Runs on every push/PR. |
 | `doc/Documentation.md` | 792 | Full API reference. Canonical source of truth for method semantics, parameters, and error codes. |
 | `docs/protocol/tis-timemeas.md` | 323 | Original protocol write-up for TIS `TIMEMEAS`, citing the Wireshark dissector and Apache PLC4X `s7.mspec`. Documents what's verified vs. guessed, including two bugs the tshark oracle caught during development. |
 | `examples/docker/main.rs` | 187 | Standalone binary (separate crate) demonstrating read/write/bit ops against SoftPLC. |
